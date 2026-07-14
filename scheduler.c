@@ -76,6 +76,40 @@ int get_queue_size(const ProcQueue *q) {
     return q->size;
 }
 
+void scheduler_log_tick(int *log, int log_capacity, int time, int proc_idx) {
+
+    if (log != NULL && time >= 0 && time < log_capacity) {
+        log[time] = proc_idx;
+    }
+}
+
+void scheduler_finish_process(Process *proc, int time) {
+    if (proc == NULL) {
+        return;
+    }
+
+    /* Эти показатели становятся известны только в момент завершения */
+    proc->state = PROC_STATE_FINISHED;
+    proc->finish_time = time;
+    proc->turnaround_time = proc->finish_time - proc->arrival_time;
+    proc->wait_time = proc->turnaround_time - proc->burst_time;
+}
+
+int scheduler_execute_tick(Process *proc, int time) {
+    if (proc == NULL || proc->state != PROC_STATE_RUNNING) {
+        return 0;
+    }
+
+    /* Уменьшаем остаток работы ровно на один такт */
+    proc->remaining_time--;
+    if (proc->remaining_time == 0) {
+        scheduler_finish_process(proc, time + 1);
+        return 1;
+    }
+
+    return 0;
+}
+
 SchedStats compute_stats(const Process *procs, int count, int total_time,
                          int context_switches) {
     SchedStats stats;

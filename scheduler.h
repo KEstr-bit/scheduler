@@ -44,6 +44,15 @@ int is_queue_empty(const ProcQueue *q);
 /* Текущее число элементов в очереди */
 int get_queue_size(const ProcQueue *q);
 
+/* Запись индекса работающего процесса в лог за один такт */
+void scheduler_log_tick(int *log, int log_capacity, int time, int proc_idx);
+
+/* Завершение процесса и вычисление его временных показателей */
+void scheduler_finish_process(Process *proc, int time);
+
+/* Выполнение одного такта. Возвращает 1, если процесс завершился */
+int scheduler_execute_tick(Process *proc, int time);
+
 /*
  * Вычисление итоговой статистики по массиву процессов.
  * Все процессы должны быть в состоянии PROC_STATE_FINISHED.

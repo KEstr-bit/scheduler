@@ -1,22 +1,6 @@
-#include <stdlib.h>
 #include <string.h>
 
 #include "fifo.h"
-
-/* Запись индекса процесса в лог-массив */
-static void log_tick(int *log, int log_capacity, int time, int proc_idx) {
-    if (log != NULL && time >= 0 && time < log_capacity) {
-        log[time] = proc_idx;
-    }
-}
-
-/* Завершение процесса */
-static void finish_process(Process *proc, int time) {
-    proc->state = PROC_STATE_FINISHED;
-    proc->finish_time = time;
-    proc->turnaround_time = proc->finish_time - proc->arrival_time;
-    proc->wait_time = proc->turnaround_time - proc->burst_time;
-}
 
 SchedStats fifo_nonpreemptive(Process *procs, int count,
                               int *log, int log_capacity) {
@@ -60,16 +44,12 @@ SchedStats fifo_nonpreemptive(Process *procs, int count,
         }
 
         /* запись в лог */
-        log_tick(log, log_capacity, time, running);
+        scheduler_log_tick(log, log_capacity, time, running);
 
-        /* исполнение одного такта */
-        if (running >= 0) {
-            procs[running].remaining_time--;
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
-                completed++;
-                running = -1;
-            }
+        /* общий для всех алгоритмов шаг исполнения процесса */
+        if (running >= 0 && scheduler_execute_tick(&procs[running], time)) {
+            completed++;
+            running = -1;
         }
 
         time++;
@@ -79,10 +59,6 @@ SchedStats fifo_nonpreemptive(Process *procs, int count,
     return compute_stats(procs, count, time, context_switches);
 }
 
-/*
- * При поступлении нового процесса текущий снимается с процессора
- * и помещается в конец очереди. Из головы берётся следующий.
- */
 SchedStats fifo_preemptive(Process *procs, int count,
                            int *log, int log_capacity) {
     ProcQueue *ready;
@@ -93,6 +69,7 @@ SchedStats fifo_preemptive(Process *procs, int count,
     int i;
     int arrived;
 
+    /* Прибытие нового процесса снимает текущий и отправляет его в конец очереди */
     if (procs == NULL || count <= 0) {
         SchedStats empty;
         memset(&empty, 0, sizeof(SchedStats));
@@ -135,16 +112,12 @@ SchedStats fifo_preemptive(Process *procs, int count,
             context_switches++;
         }
 
-        log_tick(log, log_capacity, time, running);
+        scheduler_log_tick(log, log_capacity, time, running);
 
-        /* исполнение одного такта */
-        if (running >= 0) {
-            procs[running].remaining_time--;
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
-                completed++;
-                running = -1;
-            }
+        /* общий для всех алгоритмов шаг исполнения процесса */
+        if (running >= 0 && scheduler_execute_tick(&procs[running], time)) {
+            completed++;
+            running = -1;
         }
 
         time++;

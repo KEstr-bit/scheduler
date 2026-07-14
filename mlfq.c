@@ -3,25 +3,10 @@
 
 #include "mlfq.h"
 
-static void log_tick(int *log, int log_capacity, int time, int proc_idx) {
-    if (log != NULL && time >= 0 && time < log_capacity) {
-        log[time] = proc_idx;
-    }
-}
-
-static void finish_process(Process *proc, int time) {
-    proc->state = PROC_STATE_FINISHED;
-    proc->finish_time = time;
-    proc->turnaround_time = proc->finish_time - proc->arrival_time;
-    proc->wait_time = proc->turnaround_time - proc->burst_time;
-}
-
-/*
- * Поиск наиболее приоритетной непустой очереди.
- * Возвращает номер уровня или -1, если все пусты.
- */
 static int find_best_level(ProcQueue **queues, int num_levels) {
     int lv;
+
+    /* Ищем наиболее приоритетную непустую очередь */
     for (lv = 0; lv < num_levels; lv++) {
         if (!is_queue_empty(queues[lv])) {
             return lv;
@@ -30,10 +15,11 @@ static int find_best_level(ProcQueue **queues, int num_levels) {
     return -1;
 }
 
-/* Инициализация массива уровней для каждого процесса по его приоритету */
 static void init_proc_levels(int *proc_level, const Process *procs,
                              int count, int num_levels) {
     int i;
+
+    /* Ограничиваем приоритеты диапазоном существующих уровней */
     for (i = 0; i < count; i++) {
         proc_level[i] = procs[i].priority;
         if (proc_level[i] >= num_levels) {
@@ -45,11 +31,12 @@ static void init_proc_levels(int *proc_level, const Process *procs,
     }
 }
 
-/* Выделение массива очередей. Возвращает NULL при ошибке */
 static ProcQueue **create_level_queues(int num_levels, int queue_cap) {
     ProcQueue **queues;
-    int lv, i;
+    int lv;
+    int i;
 
+    /* Для каждого уровня нужна собственная очередь готовых процессов */
     queues = (ProcQueue **)malloc((size_t)num_levels * sizeof(ProcQueue *));
     if (queues == NULL) {
         return NULL;
@@ -71,116 +58,21 @@ static ProcQueue **create_level_queues(int num_levels, int queue_cap) {
 
 static void free_level_queues(ProcQueue **queues, int num_levels) {
     int lv;
+
     if (queues == NULL) {
         return;
     }
+
+    /* Освобождаем очереди */
     for (lv = 0; lv < num_levels; lv++) {
         free_queue(queues[lv]);
     }
     free(queues);
 }
 
-SchedStats mlfq_nonpreemptive(Process *procs, int count,
-                              int num_levels, const int *level_quanta,
-                              int *log, int log_capacity) {
-    ProcQueue **queues;
-    int *proc_level;
-    int time = 0;
-    int completed = 0;
-    int context_switches = 0;
-    int running = -1;
-    int running_level = -1;
-    int quantum_left = 0;
-    int i, best;
-
-    if (procs == NULL || count <= 0 || num_levels <= 0 ||
-        num_levels > MLFQ_MAX_LEVELS || level_quanta == NULL) {
-        SchedStats empty;
-        memset(&empty, 0, sizeof(SchedStats));
-        return empty;
-    }
-
-    queues = create_level_queues(num_levels, count + 1);
-    if (queues == NULL) {
-        SchedStats empty;
-        memset(&empty, 0, sizeof(SchedStats));
-        return empty;
-    }
-
-    proc_level = (int *)calloc((size_t)count, sizeof(int));
-    if (proc_level == NULL) {
-        free_level_queues(queues, num_levels);
-        {
-            SchedStats empty;
-            memset(&empty, 0, sizeof(SchedStats));
-            return empty;
-        }
-    }
-
-    init_proc_levels(proc_level, procs, count, num_levels);
-
-    while (completed < count) {
-        /* допуск прибывших */
-        for (i = 0; i < count; i++) {
-            if (procs[i].arrival_time == time && procs[i].state == PROC_STATE_NEW) {
-                procs[i].state = PROC_STATE_READY;
-                queue_enqueue(queues[proc_level[i]], i);
-            }
-        }
-
-        /* квант исчерпан - понижение и уступка */
-        if (running >= 0 && quantum_left == 0) {
-            if (running_level < num_levels - 1) {
-                proc_level[running] = running_level + 1;
-            }
-            procs[running].state = PROC_STATE_READY;
-            queue_enqueue(queues[proc_level[running]], running);
-            running = -1;
-            running_level = -1;
-        }
-
-        /* назначение из наиболее приоритетной непустой очереди */
-        if (running == -1) {
-            best = find_best_level(queues, num_levels);
-            if (best >= 0) {
-                queue_dequeue(queues[best], &running);
-                running_level = best;
-                quantum_left = level_quanta[best];
-                procs[running].state = PROC_STATE_RUNNING;
-                if (procs[running].start_time == -1) {
-                    procs[running].start_time = time;
-                }
-                context_switches++;
-            }
-        }
-
-        log_tick(log, log_capacity, time, running);
-
-        /* исполнение одного такта */
-        if (running >= 0) {
-            procs[running].remaining_time--;
-            quantum_left--;
-
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
-                completed++;
-                running = -1;
-                running_level = -1;
-                quantum_left = 0;
-            }
-        }
-
-        time++;
-    }
-
-    free(proc_level);
-    free_level_queues(queues, num_levels);
-    return compute_stats(procs, count, time, context_switches);
-}
-
-SchedStats mlfq_preemptive(Process *procs, int count,
+static SchedStats mlfq_run(Process *procs, int count,
                            int num_levels, const int *level_quanta,
-                           int *log, int log_capacity) {
+                           int preemptive, int *log, int log_capacity) {
     ProcQueue **queues;
     int *proc_level;
     int time = 0;
@@ -189,7 +81,8 @@ SchedStats mlfq_preemptive(Process *procs, int count,
     int running = -1;
     int running_level = -1;
     int quantum_left = 0;
-    int i, best;
+    int i;
+    int best;
     int need_preempt;
 
     if (procs == NULL || count <= 0 || num_levels <= 0 ||
@@ -208,12 +101,10 @@ SchedStats mlfq_preemptive(Process *procs, int count,
 
     proc_level = (int *)calloc((size_t)count, sizeof(int));
     if (proc_level == NULL) {
+        SchedStats empty;
         free_level_queues(queues, num_levels);
-        {
-            SchedStats empty;
-            memset(&empty, 0, sizeof(SchedStats));
-            return empty;
-        }
+        memset(&empty, 0, sizeof(SchedStats));
+        return empty;
     }
 
     init_proc_levels(proc_level, procs, count, num_levels);
@@ -221,19 +112,21 @@ SchedStats mlfq_preemptive(Process *procs, int count,
     while (completed < count) {
         need_preempt = 0;
 
-        /* допуск прибывших */
+        /* Допуск прибывших процессов в соответствующие очереди */
         for (i = 0; i < count; i++) {
             if (procs[i].arrival_time == time && procs[i].state == PROC_STATE_NEW) {
                 procs[i].state = PROC_STATE_READY;
                 queue_enqueue(queues[proc_level[i]], i);
-                /* проверка: прибывший имеет более высокий приоритет? */
-                if (running >= 0 && proc_level[i] < running_level) {
+
+                /* В невытесняющем режиме эта проверка не нужна */
+                if (preemptive && running >= 0 &&
+                    proc_level[i] < running_level) {
                     need_preempt = 1;
                 }
             }
         }
 
-        /* квант исчерпан - понижение */
+        /* Квант исчерпан: процесс понижается и возвращается в очередь */
         if (running >= 0 && quantum_left == 0) {
             if (running_level < num_levels - 1) {
                 proc_level[running] = running_level + 1;
@@ -244,15 +137,15 @@ SchedStats mlfq_preemptive(Process *procs, int count,
             running_level = -1;
         }
 
-        /* вытеснение по приоритету */
-        if (running >= 0 && need_preempt) {
+        /* Только вытесняющий вариант реагирует на высокий приоритет */
+        if (preemptive && running >= 0 && need_preempt) {
             procs[running].state = PROC_STATE_READY;
             queue_enqueue(queues[proc_level[running]], running);
             running = -1;
             running_level = -1;
         }
 
-        /* назначение */
+        /* Из свободного процессора выбираем наиболее приоритетную очередь */
         if (running == -1) {
             best = find_best_level(queues, num_levels);
             if (best >= 0) {
@@ -267,15 +160,12 @@ SchedStats mlfq_preemptive(Process *procs, int count,
             }
         }
 
-        log_tick(log, log_capacity, time, running);
+        scheduler_log_tick(log, log_capacity, time, running);
 
-        /* исполнение одного такта */
+        /* Исполнение одного такта - общая часть всех трёх планировщиков */
         if (running >= 0) {
-            procs[running].remaining_time--;
             quantum_left--;
-
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
+            if (scheduler_execute_tick(&procs[running], time)) {
                 completed++;
                 running = -1;
                 running_level = -1;
@@ -289,4 +179,20 @@ SchedStats mlfq_preemptive(Process *procs, int count,
     free(proc_level);
     free_level_queues(queues, num_levels);
     return compute_stats(procs, count, time, context_switches);
+}
+
+SchedStats mlfq_nonpreemptive(Process *procs, int count,
+                              int num_levels, const int *level_quanta,
+                              int *log, int log_capacity) {
+    /* Один общий цикл с отключённой реакцией на новые приоритетные процессы */
+    return mlfq_run(procs, count, num_levels, level_quanta,
+                    0, log, log_capacity);
+}
+
+SchedStats mlfq_preemptive(Process *procs, int count,
+                           int num_levels, const int *level_quanta,
+                           int *log, int log_capacity) {
+    /* Включаем проверку приоритета прибывающих процессов */
+    return mlfq_run(procs, count, num_levels, level_quanta,
+                    1, log, log_capacity);
 }

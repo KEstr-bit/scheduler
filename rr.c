@@ -1,25 +1,7 @@
-#include <stdlib.h>
 #include <string.h>
 
 #include "rr.h"
 
-static void log_tick(int *log, int log_capacity, int time, int proc_idx) {
-    if (log != NULL && time >= 0 && time < log_capacity) {
-        log[time] = proc_idx;
-    }
-}
-
-static void finish_process(Process *proc, int time) {
-    proc->state = PROC_STATE_FINISHED;
-    proc->finish_time = time;
-    proc->turnaround_time = proc->finish_time - proc->arrival_time;
-    proc->wait_time = proc->turnaround_time - proc->burst_time;
-}
-
-/*
- * Квант исчерпан - процесс добровольно уступает процессор.
- * Прибытие новых процессов НЕ прерывает текущий.
- */
 SchedStats rr_nonpreemptive(Process *procs, int count, int time_quantum,
                             int *log, int log_capacity) {
     ProcQueue *ready;
@@ -70,15 +52,12 @@ SchedStats rr_nonpreemptive(Process *procs, int count, int time_quantum,
             context_switches++;
         }
 
-        log_tick(log, log_capacity, time, running);
+        scheduler_log_tick(log, log_capacity, time, running);
 
         /* исполнение одного такта */
         if (running >= 0) {
-            procs[running].remaining_time--;
             quantum_left--;
-
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
+            if (scheduler_execute_tick(&procs[running], time)) {
                 completed++;
                 running = -1;
                 quantum_left = 0;
@@ -92,10 +71,6 @@ SchedStats rr_nonpreemptive(Process *procs, int count, int time_quantum,
     return compute_stats(procs, count, time, context_switches);
 }
 
-/*
- * Квант исчерпан - принудительное снятие.
- * Прибытие нового процесса - текущий тоже вытесняется.
- */
 SchedStats rr_preemptive(Process *procs, int count, int time_quantum,
                          int *log, int log_capacity) {
     ProcQueue *ready;
@@ -107,6 +82,7 @@ SchedStats rr_preemptive(Process *procs, int count, int time_quantum,
     int i;
     int arrived;
 
+    /* Квант и прибытие нового процесса могут принудительно снять текущий */
     if (procs == NULL || count <= 0 || time_quantum <= 0) {
         SchedStats empty;
         memset(&empty, 0, sizeof(SchedStats));
@@ -157,15 +133,12 @@ SchedStats rr_preemptive(Process *procs, int count, int time_quantum,
             context_switches++;
         }
 
-        log_tick(log, log_capacity, time, running);
+        scheduler_log_tick(log, log_capacity, time, running);
 
         /* исполнение одного такта */
         if (running >= 0) {
-            procs[running].remaining_time--;
             quantum_left--;
-
-            if (procs[running].remaining_time == 0) {
-                finish_process(&procs[running], time + 1);
+            if (scheduler_execute_tick(&procs[running], time)) {
                 completed++;
                 running = -1;
                 quantum_left = 0;
